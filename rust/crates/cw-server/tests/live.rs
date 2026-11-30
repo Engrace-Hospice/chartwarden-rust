@@ -132,6 +132,39 @@ async fn ab_each_fixture_actor_gets_exactly_its_effective_set() {
     );
 }
 
+// ---- superadmin (chartwarden migration 1501, ADR-0112): Bun is the oracle ----
+// CW-AC-07 (`test:rust-bridge-on:live`, chartwarden PR 1243) pins Bun's answers: a platform-owned `superadmin` gets the
+// whole code catalog (not its one stored row); a legacy tenant-owned role keyed `superadmin` gets nothing.
+
+#[tokio::test]
+async fn a_platform_owned_superadmin_gets_the_whole_catalog_not_its_stored_row() {
+    let pool = app_pool(2).await;
+    let got = perms(&pool, ORG_A, user(14)).await;
+    let catalog: BTreeSet<String> = cw_authz::catalog_keys().iter().cloned().collect();
+    assert!(catalog.len() > 900, "catalog has {} keys", catalog.len());
+    assert!(
+        got == catalog,
+        "u14 holds the platform-owned superadmin: got {} keys, want the catalog's {}",
+        got.len(),
+        catalog.len()
+    );
+    // The fixture stores one row for that role (`audit.read`, in the catalog anyway); the answer is not that row alone.
+    assert!(got.len() > 1);
+    // The withheld two-person / supervisory keys are not granted.
+    assert!(!got.contains("messaging.redact.approve"));
+    assert!(!got.contains("encounter.closure_override"));
+    // Membership is per organization: the same user holds nothing in B.
+    assert!(perms(&pool, ORG_B, user(14)).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_legacy_tenant_owned_superadmin_role_confers_nothing() {
+    let pool = app_pool(2).await;
+    // u15's only grant is a tenant-owned role keyed `superadmin` that stores `patient.read`. Bun drops the row
+    // (reserved key); Rust used to confer its stored key.
+    assert!(perms(&pool, ORG_A, user(15)).await.is_empty());
+}
+
 // ---- AT-M02-02 (c): GUC never set → no rows ----
 
 #[tokio::test]
