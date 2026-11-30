@@ -39,6 +39,9 @@ CW_TEST_ADMIN_DATABASE_URL=postgres://postgres@localhost:5433/chartwarden_catalo
 
 # Parity with upstream's real resolver (from the repo root)
 bun run verify:m02-reserved --source <upstream checkout>
+# The platform-owned `superadmin` answers from upstream's code catalog (superadmin_catalog.json). The source must contain
+# migration 1501 (newer than the M00 pin, so CI does not run this yet); add --write to regenerate after a catalog change.
+bun run verify:m02-superadmin --source <upstream checkout at or after migration 1501>
 bun run verify:m02-parity --source <upstream checkout with node_modules> \
   --admin-url postgres://postgres@localhost:5433/chartwarden_catalog --rust-bin rust/target/debug/cw-server
 ```

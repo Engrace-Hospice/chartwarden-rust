@@ -181,3 +181,113 @@ fn a_tenant_owned_ai_safety_owner_row_confers_nothing() {
 fn a_tenant_owned_platform_staff_category_row_confers_nothing() {
     assert!(!role_confers_key(org_a(), "helpdesk", "platform_staff"));
 }
+
+// ---- superadmin (chartwarden migration 1501, ADR-0112): packages/auth `superadmin-permissions.ts` ----
+
+fn strings(keys: &[&str]) -> Vec<String> {
+    keys.iter().map(|k| (*k).to_owned()).collect()
+}
+
+#[test]
+fn reserves_superadmin_by_exact_key_not_as_a_prefix() {
+    assert!(is_reserved_platform_role_key("superadmin"));
+    assert!(!is_reserved_platform_role_key("superadmin_deputy"));
+    assert!(!is_reserved_platform_role_key("not_superadmin"));
+}
+
+#[test]
+fn a_tenant_owned_superadmin_row_confers_nothing_a_platform_owned_one_does() {
+    // The legacy shape: a tenant role keyed `superadmin`, older than migration 1501's CHECK. Bun drops it.
+    assert!(!role_confers_key(org_a(), "superadmin", "operations"));
+    assert!(!role_confers_key(org_a(), "superadmin", "admin_executive"));
+    assert!(role_confers_key(None, "superadmin", "platform_staff"));
+}
+
+#[test]
+fn only_the_platform_owned_superadmin_answers_from_the_catalog() {
+    assert!(answers_from_catalog("superadmin", None));
+    assert!(!answers_from_catalog("superadmin", org_a()));
+    assert!(!answers_from_catalog("org_admin", None));
+    assert!(!answers_from_catalog("platform_admin", None));
+}
+
+#[test]
+fn a_platform_owned_superadmin_gets_the_whole_catalog_and_ignores_its_stored_rows() {
+    let catalog = catalog_keys();
+    assert!(catalog.len() > 900, "catalog has {} keys", catalog.len());
+    let got = effective_permission_keys("superadmin", strings(&["audit.read"]), None);
+    assert_eq!(got, catalog);
+    // Same answer when it has no stored rows at all (the CLI path creates none).
+    assert_eq!(
+        effective_permission_keys("superadmin", Vec::new(), None),
+        catalog
+    );
+}
+
+#[test]
+fn the_catalog_withholds_the_two_person_and_supervisory_keys_and_keeps_the_platform_ones() {
+    let catalog = catalog_keys();
+    for key in [
+        "messaging.review",
+        "messaging.urgent.send",
+        "messaging.urgent.receive",
+        "messaging.redact.request",
+        "messaging.redact.approve",
+        "encounter.closure_override",
+    ] {
+        assert!(!catalog.iter().any(|k| k == key), "{key} must be withheld");
+    }
+    // `encounter.closure_policy_admin` is deliberately NOT withheld; role.manage and patient.read are in.
+    for key in [
+        "encounter.closure_policy_admin",
+        "role.manage",
+        "patient.read",
+    ] {
+        assert!(catalog.iter().any(|k| k == key), "{key} must be granted");
+    }
+}
+
+#[test]
+fn the_catalog_is_sorted_and_has_no_duplicates() {
+    let catalog = catalog_keys();
+    let mut sorted = catalog.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(catalog, sorted);
+}
+
+#[test]
+fn the_generated_superadmin_catalog_data_parses_and_names_the_reserved_role_key() {
+    let c = parse_catalog().expect("superadmin_catalog.json must parse");
+    assert_eq!(c.superadmin_role_key, SUPERADMIN_ROLE_KEY);
+    assert_eq!(c.permission_keys, catalog_keys());
+}
+
+#[test]
+fn a_tenant_owned_superadmin_row_never_gets_the_catalog_even_past_the_confers_filter() {
+    // Defence in depth (upstream `effectivePermissionKeys`): were the filter reordered or removed, ownership alone
+    // keeps the catalog away from a tenant row; its stored keys pass through unchanged.
+    let got = effective_permission_keys("superadmin", strings(&["patient.read"]), org_a());
+    assert_eq!(got, strings(&["patient.read"]));
+}
+
+#[test]
+fn an_ordinary_role_keeps_exactly_its_stored_keys() {
+    for (key, org) in [
+        ("org_admin", org_a()),
+        ("org_admin", None),
+        ("administrator", org_a()),
+        ("rn", org_a()),
+        ("platform_admin", None),
+        ("ai_safety_owner", None),
+    ] {
+        assert_eq!(
+            effective_permission_keys(key, strings(&["patient.read", "visit.read"]), org),
+            strings(&["patient.read", "visit.read"]),
+            "{key} / {org:?}"
+        );
+    }
+    assert!(effective_permission_keys("rn", Vec::new(), org_a()).is_empty());
+    assert!(role_confers_key(org_a(), "rn", "clinical_staff"));
+    assert!(role_confers_key(org_a(), "org_admin", "admin_executive"));
+}

@@ -34,7 +34,9 @@ INSERT INTO "user" (id, email, name) VALUES
   ('f0000000-0000-4000-8002-000000000010', 'u10@m02.invalid', 'Fixture Overlap Via Expired Grant'),
   ('f0000000-0000-4000-8002-000000000011', 'u11@m02.invalid', 'Fixture Disabled And Enabled Overlap'),
   ('f0000000-0000-4000-8002-000000000012', 'u12@m02.invalid', 'Fixture Null-Org Permission Row'),
-  ('f0000000-0000-4000-8002-000000000013', 'u13@m02.invalid', 'Fixture Cross-Org Grant Row')
+  ('f0000000-0000-4000-8002-000000000013', 'u13@m02.invalid', 'Fixture Cross-Org Grant Row'),
+  ('f0000000-0000-4000-8002-000000000014', 'u14@m02.invalid', 'Fixture Platform Superadmin'),
+  ('f0000000-0000-4000-8002-000000000015', 'u15@m02.invalid', 'Fixture Legacy Tenant Superadmin')
 ON CONFLICT (id) DO NOTHING;
 
 -- ---- roles (8001-…) ----
@@ -45,17 +47,22 @@ INSERT INTO role (id, organization_id, key, name, category, enabled) VALUES
   ('f0000000-0000-4000-8001-0000000000a7', 'f0000000-0000-4000-8000-00000000000a', 'm02_role_admin', 'Role admin', 'admin_executive', true),
   ('f0000000-0000-4000-8001-0000000000a8', 'f0000000-0000-4000-8000-00000000000a', 'm02_mixed_rows', 'Mixed rows', 'operations',     true),
   ('f0000000-0000-4000-8001-0000000000b1', 'f0000000-0000-4000-8000-00000000000b', 'm02_admin_b',   'Admin B',   'admin_executive', true),
-  ('f0000000-0000-4000-8001-0000000000f1', NULL,                                   'platform_m02_fixture', 'Platform fixture', 'platform_staff', true);
+  ('f0000000-0000-4000-8001-0000000000f1', NULL,                                   'platform_m02_fixture', 'Platform fixture', 'platform_staff', true),
+  -- The platform-owned `superadmin` (migration 1501, ADR-0112): answered from the code catalog, never from stored rows.
+  ('f0000000-0000-4000-8001-0000000000f2', NULL,                                   'superadmin', 'Superadmin', 'platform_staff', true);
 
 -- Legacy tenant rows carrying reserved keys. Migration 0318 added `role_platform_authority_platform_owned` NOT VALID,
 -- so such rows can exist only where they predate it. Reproduce that state exactly: drop, insert, re-add NOT VALID.
+-- Migration 1501 widened the CHECK with `superadmin` (also NOT VALID): the re-added CHECK below is that widened one, and
+-- `a9` is the legacy tenant-owned role keyed `superadmin` that predates it (it must confer nothing).
 ALTER TABLE role DROP CONSTRAINT role_platform_authority_platform_owned;
 INSERT INTO role (id, organization_id, key, name, category, enabled) VALUES
   ('f0000000-0000-4000-8001-0000000000a5', 'f0000000-0000-4000-8000-00000000000a', 'platform_m02_legacy', 'Legacy platform key', 'operations', true),
   ('f0000000-0000-4000-8001-0000000000a6', 'f0000000-0000-4000-8000-00000000000a', 'ai_safety_owner',     'Legacy AI safety',    'operations', true),
-  ('f0000000-0000-4000-8001-0000000000a4', 'f0000000-0000-4000-8000-00000000000a', 'helpdesk_m02',        'Legacy platform staff', 'platform_staff', true);
+  ('f0000000-0000-4000-8001-0000000000a4', 'f0000000-0000-4000-8000-00000000000a', 'helpdesk_m02',        'Legacy platform staff', 'platform_staff', true),
+  ('f0000000-0000-4000-8001-0000000000a9', 'f0000000-0000-4000-8000-00000000000a', 'superadmin',          'Legacy superadmin',   'operations', true);
 ALTER TABLE role ADD CONSTRAINT role_platform_authority_platform_owned CHECK (
-  (organization_id IS NULL) OR ((key !~~ 'platform\_%'::text) AND (key <> 'ai_safety_owner'::text) AND (category <> 'platform_staff'::role_category))
+  (organization_id IS NULL) OR ((key !~~ 'platform\_%'::text) AND (key <> ALL (ARRAY['ai_safety_owner'::text, 'superadmin'::text])) AND (category <> 'platform_staff'::role_category))
 ) NOT VALID;
 
 INSERT INTO role_permission (organization_id, role_id, permission_key) VALUES
@@ -72,7 +79,11 @@ INSERT INTO role_permission (organization_id, role_id, permission_key) VALUES
   ('f0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8001-0000000000a7', 'role.manage'),
   -- A tenant role with one org-A row and one organization_id NULL row: RLS shows both, upstream counts both.
   ('f0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8001-0000000000a8', 'patient.read'),
-  (NULL,                                   'f0000000-0000-4000-8001-0000000000a8', 'audit.read');
+  (NULL,                                   'f0000000-0000-4000-8001-0000000000a8', 'audit.read'),
+  -- The platform-owned superadmin stores ONE row; Bun ignores it and answers the whole catalog, so Rust must too.
+  (NULL,                                   'f0000000-0000-4000-8001-0000000000f2', 'audit.read'),
+  -- The legacy tenant-owned `superadmin` stores one row that must never be conferred.
+  ('f0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8001-0000000000a9', 'patient.read');
 
 -- ---- memberships (8003-…) ----
 INSERT INTO membership (id, user_id, organization_id, status) VALUES
@@ -88,7 +99,9 @@ INSERT INTO membership (id, user_id, organization_id, status) VALUES
   ('f0000000-0000-4000-8003-0000000010a0', 'f0000000-0000-4000-8002-000000000010', 'f0000000-0000-4000-8000-00000000000a', 'active'),
   ('f0000000-0000-4000-8003-0000000011a0', 'f0000000-0000-4000-8002-000000000011', 'f0000000-0000-4000-8000-00000000000a', 'active'),
   ('f0000000-0000-4000-8003-0000000012a0', 'f0000000-0000-4000-8002-000000000012', 'f0000000-0000-4000-8000-00000000000a', 'active'),
-  ('f0000000-0000-4000-8003-0000000013a0', 'f0000000-0000-4000-8002-000000000013', 'f0000000-0000-4000-8000-00000000000a', 'active');
+  ('f0000000-0000-4000-8003-0000000013a0', 'f0000000-0000-4000-8002-000000000013', 'f0000000-0000-4000-8000-00000000000a', 'active'),
+  ('f0000000-0000-4000-8003-0000000014a0', 'f0000000-0000-4000-8002-000000000014', 'f0000000-0000-4000-8000-00000000000a', 'active'),
+  ('f0000000-0000-4000-8003-0000000015a0', 'f0000000-0000-4000-8002-000000000015', 'f0000000-0000-4000-8000-00000000000a', 'active');
 
 -- ---- grants ----
 INSERT INTO membership_role (organization_id, membership_id, role_id, expires_at) VALUES
@@ -122,4 +135,7 @@ INSERT INTO membership_role (organization_id, membership_id, role_id, expires_at
   -- U12: the mixed-rows role (org-A row + organization_id NULL row)
   ('f0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8003-0000000012a0', 'f0000000-0000-4000-8001-0000000000a8', NULL),
   -- U13: a grant row stamped with org B on a membership in org A (inconsistent data): hidden by RLS under A
-  ('f0000000-0000-4000-8000-00000000000b', 'f0000000-0000-4000-8003-0000000013a0', 'f0000000-0000-4000-8001-0000000000a1', NULL);
+  ('f0000000-0000-4000-8000-00000000000b', 'f0000000-0000-4000-8003-0000000013a0', 'f0000000-0000-4000-8001-0000000000a1', NULL),
+  -- U14: the platform-owned superadmin -> the whole code catalog. U15: a legacy tenant-owned `superadmin` -> nothing.
+  ('f0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8003-0000000014a0', 'f0000000-0000-4000-8001-0000000000f2', NULL),
+  ('f0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8003-0000000015a0', 'f0000000-0000-4000-8001-0000000000a9', NULL);
