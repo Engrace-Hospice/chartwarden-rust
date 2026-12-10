@@ -64,6 +64,12 @@ describe("execution: safety and sharding", () => {
     expect(() => assertEphemeralUrl("postgres://postgres:postgres@localhost:5432/chartwarden_test", "Database")).not.toThrow();
     expect(() => assertEphemeralUrl("redis://valkey:6379", "Redis")).not.toThrow();
   });
+  test("refuses query keys that override the host that was checked", () => {
+    for (const key of ["host", "hostaddr", "service", "HOST"]) {
+      expect(() => assertEphemeralUrl(`postgres://u:p@localhost:5432/x?${key}=db.example.com`, "Database")).toThrow("overrides the host");
+    }
+    expect(() => assertEphemeralUrl("postgres://u:p@localhost:5432/x?sslmode=disable", "Database")).not.toThrow();
+  });
   test("shards partition files exactly once and are stable", () => {
     const files = Array.from({ length: 500 }, (_, i) => `apps/x/f${i}.test.ts`);
     const shards = [1, 2, 3, 4].map((i) => files.filter((f) => inShard(f, { index: i, total: 4 })));

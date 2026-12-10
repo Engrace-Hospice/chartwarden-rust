@@ -26,11 +26,17 @@ export type Outcome = { id: string; file: string; status: Status; durationMs?: n
 export type ExecFinding = { code: string; file: string; detail: string };
 
 const SAFE_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "postgres", "valkey", "redis"]);
+/** Query keys that database drivers honour in place of the host in the URL's authority. */
+const HOST_OVERRIDE_KEYS = new Set(["host", "hostaddr", "service"]);
 /** Refuse any service URL whose host is not loopback or a CI service-container alias. */
 export function assertEphemeralUrl(url: string, kind: string): void {
-  let host: string;
-  try { host = new URL(url).hostname; } catch { throw Error(`${kind} URL is not a valid URL`); }
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw Error(`${kind} URL is not a valid URL`); }
+  const host = parsed.hostname;
   if (!SAFE_HOSTS.has(host)) throw Error(`${kind} URL host "${host}" is not loopback or a CI service alias; refusing (live suites drop schemas)`);
+  for (const key of parsed.searchParams.keys()) {
+    if (HOST_OVERRIDE_KEYS.has(key.toLowerCase())) throw Error(`${kind} URL sets "${key}", which overrides the host checked above; refusing`);
+  }
 }
 
 /** Deterministic shard assignment by file path hash, so shards are stable as files are added. */
