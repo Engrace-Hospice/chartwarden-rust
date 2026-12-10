@@ -6,4 +6,11 @@ ignore = [
   #   cargo tree -i rsa --all-features --target all   → "nothing to print"
   # cargo-deny, which resolves features, reports no advisory. Remove this entry if `rsa` ever appears in `cargo tree`.
   "RUSTSEC-2023-0071",
+  # `libsqlite3-sys` is in Cargo.lock only as a dependency of `sqlx-sqlite`, which this workspace never enables. The fix
+  # needs a new sqlx major release. Proof it is not built: `cargo tree -i libsqlite3-sys --all-features --target all`
+  # prints "nothing to print"; scripts/supply-chain.sh fails if that stops being true. Remove this entry then.
+  "RUSTSEC-2026-0459",
+  # `chrono` is flagged as unmaintained and has no patched release. It is used by cw-authz, cw-server and sqlx's `chrono`
+  # feature. Remove this entry when it is replaced by `jiff` or `time`.
+  "RUSTSEC-2026-0543",
 ]

@@ -2,9 +2,12 @@
 #
 # Manual only. Two modes:
 #   resolve-digests  print the current digests of the Dockerfile's base images, to pin them in rust/Dockerfile
-#   build-push       refuse unpinned bases, build, smoke-test, push ghcr.io/engrace-hospice/chartwarden-rust:sha-<commit>,
-#                    and print the pushed digest for upstream's CHARTWARDEN_RUST_IMAGE; then SBOM, keyless cosign
-#                    signature + SBOM attestation on that digest, and a verify of both (P2 prerequisite 1)
+#   build-push       run the supply-chain gate (rust/scripts/supply-chain.sh), then refuse unpinned bases, build,
+#                    smoke-test, push ghcr.io/engrace-hospice/chartwarden-rust:sha-<commit>, and print the pushed digest
+#                    for upstream's CHARTWARDEN_RUST_IMAGE; then SBOM, keyless cosign signature + SBOM attestation on
+#                    that digest, and a verify of both (P2 prerequisite 1)
+#
+# build-push runs only from `main` or a `v*` release tag; the signer identity checked below is pinned to those refs.
 name: Rust image
 
 on:
@@ -25,6 +28,9 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/engrace-hospice/chartwarden-rust
+  # The only workflow identities that may have signed the image: this file on main or on a v* tag.
+  # Keep in step with the ref condition on the `supply-chain` and `build-push` jobs.
+  SIGNER_IDENTITY_RE: '^https://github\.com/Engrace-Hospice/chartwarden-rust/\.github/workflows/rust-image\.yml@refs/(heads/main|tags/v.+)$'
 
 jobs:
   resolve:
@@ -42,8 +48,37 @@ jobs:
             echo "${arg}=${ref}@${digest}" | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
-  build-push:
+  # The repo's own supply-chain gate (rust/scripts/supply-chain.sh), run before anything is built or published.
+  # Same steps and tool versions as the "Supply-chain gate" in m02-rust.yml.
+  supply-chain:
     if: inputs.mode == 'build-push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Only main and v* tags may publish
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "::error::build-push runs only from main or a v* tag (got $GITHUB_REF)"
+          exit 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - name: Rust toolchain from rust/rust-toolchain.toml
+        working-directory: rust
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+      - name: Supply-chain tools (pinned versions)
+        run: cargo install --locked cargo-deny@0.20.2 cargo-audit@0.22.2
+      - name: Supply-chain gate
+        working-directory: rust
+        run: scripts/supply-chain.sh
+
+  build-push:
+    needs: supply-chain
+    if: inputs.mode == 'build-push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -117,16 +152,16 @@ jobs:
           cosign attest --predicate sbom-rust.spdx.json --type spdxjson "$IMAGE@$DIGEST"
       # The identity deploy.sh must trust for this image (and only this image):
       #   https://github.com/Engrace-Hospice/chartwarden-rust/.github/workflows/rust-image.yml@refs/heads/main
+      # (or @refs/tags/v* for a release tag). The check below accepts exactly those, whatever ref this run is on.
       - name: Verify the signature just created
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/rust-image.yml@${GITHUB_REF}"
           issuer="https://token.actions.githubusercontent.com"
-          cosign verify "$IMAGE@$DIGEST" --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" >/dev/null
+          cosign verify "$IMAGE@$DIGEST" --certificate-identity-regexp "$SIGNER_IDENTITY_RE" --certificate-oidc-issuer "$issuer" >/dev/null
           cosign verify-attestation "$IMAGE@$DIGEST" --type spdxjson \
-            --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" >/dev/null
-          echo "verified $IMAGE@$DIGEST as $identity" | tee -a "$GITHUB_STEP_SUMMARY"
+            --certificate-identity-regexp "$SIGNER_IDENTITY_RE" --certificate-oidc-issuer "$issuer" >/dev/null
+          echo "verified $IMAGE@$DIGEST against $SIGNER_IDENTITY_RE" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Log out of ghcr.io
         if: always()
         run: docker logout ghcr.io

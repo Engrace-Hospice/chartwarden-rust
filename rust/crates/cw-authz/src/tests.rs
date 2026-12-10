@@ -291,3 +291,57 @@ fn an_ordinary_role_keeps_exactly_its_stored_keys() {
     assert!(role_confers_key(org_a(), "rn", "clinical_staff"));
     assert!(role_confers_key(org_a(), "org_admin", "admin_executive"));
 }
+
+// ---- Pin for superadmin_catalog.json ----
+//
+// The catalog is generated from upstream. This test makes every change to the file deliberate: a regenerated or
+// hand-edited file fails here until someone has re-read the Rust port of `superadmin-permissions.ts` and updated the
+// constants below.
+//
+// To update after a legitimate change:
+//   bun run verify:m02-superadmin --source <upstream checkout at or after migration 1501> --write
+//   cargo test -p cw-authz the_superadmin_catalog_matches_its_pin
+// then copy the values from the failure message into the constants.
+const CATALOG_KEY_COUNT: usize = 986;
+const CATALOG_SHA256: &str = "fb58342ffa8841653d03dfa91ccc09db87645c99ff0f02e40bd7d341fffb3ae0";
+const WITHHELD_KEYS: [&str; 6] = [
+    "encounter.closure_override",
+    "messaging.redact.approve",
+    "messaging.redact.request",
+    "messaging.review",
+    "messaging.urgent.receive",
+    "messaging.urgent.send",
+];
+
+#[test]
+fn the_superadmin_catalog_matches_its_pin() {
+    use sha2::{Digest, Sha256};
+
+    let file: serde_json::Value =
+        serde_json::from_str(CATALOG_JSON).expect("superadmin_catalog.json must parse");
+    let strings = |field: &str| -> Vec<String> {
+        serde_json::from_value(file[field].clone()).expect("string array field")
+    };
+
+    assert_eq!(
+        catalog_keys().len(),
+        CATALOG_KEY_COUNT,
+        "catalog key count changed"
+    );
+    assert_eq!(
+        strings("excludedKeys"),
+        WITHHELD_KEYS,
+        "withheld keys changed"
+    );
+    assert!(
+        catalog_keys()
+            .iter()
+            .all(|k| !WITHHELD_KEYS.contains(&k.as_str())),
+        "the catalog contains a withheld key"
+    );
+    let digest = format!("{:x}", Sha256::digest(CATALOG_JSON.as_bytes()));
+    assert_eq!(
+        digest, CATALOG_SHA256,
+        "superadmin_catalog.json changed: update the pin (see the comment above)"
+    );
+}

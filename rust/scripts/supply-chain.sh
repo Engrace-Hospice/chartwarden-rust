@@ -14,16 +14,18 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo deny --locked check
 cargo audit --deny warnings
 
-# The cargo-audit ignore for RUSTSEC-2023-0071 is valid only while `rsa` is not compiled.
+# The ignores in .cargo/audit.toml for `rsa` and `libsqlite3-sys` are valid only while those crates are not compiled.
 # Fail closed: if the dependency graph cannot be inspected, the gate fails. `cargo tree -i` exits 0 and prints
 # "nothing to print" when the crate is absent, so we check the exit status first, then the package list.
-if ! tree_out=$(cargo tree --locked -i rsa --all-features --target all --prefix none --format '{p}' 2>&1); then
-  echo "cannot inspect the dependency graph (cargo tree failed):"; echo "$tree_out"; exit 1
-fi
-if grep -qE '^rsa v' <<<"$tree_out"; then
-  echo "rsa is now part of the build: remove the RUSTSEC-2023-0071 ignore and deal with the advisory"; exit 1
-fi
-if ! grep -q 'nothing to print' <<<"$tree_out"; then
-  echo "unexpected cargo tree output; refusing to assume rsa is absent:"; echo "$tree_out"; exit 1
-fi
+for crate in rsa libsqlite3-sys; do
+  if ! tree_out=$(cargo tree --locked -i "$crate" --all-features --target all --prefix none --format '{p}' 2>&1); then
+    echo "cannot inspect the dependency graph (cargo tree failed):"; echo "$tree_out"; exit 1
+  fi
+  if grep -qE "^${crate} v" <<<"$tree_out"; then
+    echo "$crate is now part of the build: remove its ignore entry in .cargo/audit.toml and review it"; exit 1
+  fi
+  if ! grep -q 'nothing to print' <<<"$tree_out"; then
+    echo "unexpected cargo tree output; refusing to assume $crate is absent:"; echo "$tree_out"; exit 1
+  fi
+done
 echo "supply chain: ok (toolchain $have)"
